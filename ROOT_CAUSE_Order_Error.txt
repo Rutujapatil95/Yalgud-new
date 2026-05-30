@@ -1,0 +1,52 @@
+Root cause: Intermittent "Agent code / Department code missing" errors
+
+Summary:
+The app sometimes showed an alert "Department code missing" or "Agent code missing" when placing an order. The issue was intermittent: orders sometimes placed successfully and sometimes failed with the error dialog.
+
+Root cause (technical):
+1. Inconsistent AsyncStorage key usage for the agent code across screens:
+   - Most screens store the agent code under the key `saved_agent_code`.
+   - `AddToCartScreen` was writing the agent code under a different key `agentCode` (and reading from it), causing other screens (like `CheckoutScreen`) to not find the agent value in AsyncStorage.
+
+2. Unsafe navigation defaults and validation:
+   - `AddToCartScreen` navigated to `CheckoutScreen` passing `agentCode: agentCode || '0'` and `deptCode: deptCode || '0'` which produced falsy/invalid values at checkout and triggered the missing-code validation.
+   - `CheckoutScreen` validated `finalAgent`, `finalDept`, and `finalRoute` based on nav params or storage. If both were missing/invalid, it alerted the user.
+
+Why it was intermittent:
+- When the navigation param (`agentCode` / `deptCode`) was present (for example, immediately after certain flows), checkout received a valid value and the order succeeded.
+- When the nav param was missing and AsyncStorage used a different key than Checkout expected, Checkout saw no valid value and the validation failed, producing the error dialog.
+
+Evidence in code (what was changed):
+- `AddToCartScreen.js`: previously wrote `agentCode` to AsyncStorage and sometimes passed `'0'` into navigation.
+  - Fix: now writes the agent to the same key other screens use (`saved_agent_code`) and validates that agent and dept are present before navigating.
+- `CheckoutScreen.js`: improved final-value resolution to prefer component state, then route params, then AsyncStorage. Uses `parseInt(..., 10)` and checks `isNaN`/`<= 0` before allowing order placement. Added clearer console logs for debugging.
+
+Files updated:
+- src/Screens/AddToCartScreen.js
+  - Store agent with `saved_agent_code` key
+  - Validate agent/dept before navigating
+  - Do not pass `'0'` as a fallback
+- src/Screens/CheckoutScreen.js
+  - Prefer `state -> navParam -> AsyncStorage` for agent/dept/route
+  - Stronger numeric parsing and validation
+  - Improved console logs for troubleshooting
+
+Fix summary / recommended next steps:
+1. Keep AsyncStorage key usage consistent across the app (`saved_agent_code` for agent). Audit other screens for any remaining mismatches.
+2. Ensure login or onboarding always sets `saved_agent_code`, `deptCode`, and `SalesRouteCode` before user can place orders (or block checkout until set).
+3. Add a small UI indicator if required codes are missing so users are guided to re-login rather than seeing a modal error.
+4. Optionally write an automated test (integration) that simulates missing AsyncStorage keys and confirms the app blocks checkout with a clear message.
+
+How to reproduce the original failure (for verification):
+1. Remove or rename the `saved_agent_code` entry from AsyncStorage (or ensure `AddToCartScreen` stores into `agentCode` instead of `saved_agent_code`).
+2. From the cart, press Checkout. If navigation params and storage do not provide a valid agent or dept, the app will show the "Agent or department code not found" error (previously it showed "Department code missing").
+
+Note on messages shown to users:
+- The error alerts were intentionally made more descriptive: now they say "missing or invalid" so it's clearer whether a value is present but wrong.
+
+If you want, I can:
+- Create a short migration snippet to move any legacy `agentCode` AsyncStorage value into `saved_agent_code` on app startup (to avoid users stuck with old key), or
+- Add a small UI screen that asks the user to re-enter agent/dept if missing.
+
+Prepared by: automated repo assistant
+Date: 2026-02-28
